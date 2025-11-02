@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SCARA 兩節手臂｜逆運動學教學（不變形版）</title>
+<style>
+  :root{ --bg:#0b1020; --fg:#e8ecf1; --muted:#9aa7b6; --accent:#5ee0a3; --danger:#ff5d73; }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--fg)}
+  header{padding:16px 20px;border-bottom:1px solid #1a2238;position:sticky;top:0;background:linear-gradient(180deg,rgba(11,16,32,.98),rgba(11,16,32,.90))}
+  h1{font-size:20px;margin:0}
+  .wrap{display:grid;grid-template-columns: 380px 1fr; gap:18px; padding:18px}
+  @media (max-width: 980px){.wrap{grid-template-columns:1fr}}
+  .panel{background:#0f162f;border:1px solid #1a2443;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .panel .hd{padding:14px 16px;border-bottom:1px solid #1a2443;font-weight:700}
+  .panel .bd{padding:14px 16px}
+  label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
+  input[type="number"], input[type="text"]{width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3a62;background:#0c1330;color:var(--fg)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .btn{display:inline-flex;align-items:center;gap:6px;padding:9px 12px;border-radius:10px;border:1px solid #2a3a62;background:#10183a;color:var(--fg);cursor:pointer}
+  .btn:hover{border-color:#3c5593}
+  .legend{display:flex;gap:8px;flex-wrap:wrap;font-size:12px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #2a3a62;border-radius:999px;background:#0d1534}
+  .color{width:12px;height:12px;border-radius:2px;display:inline-block}
+  .code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Noto Sans Mono",monospace;font-size:13px;line-height:1.6;background:#0b112b;border:1px solid #1b2754;border-radius:12px;padding:14px;overflow:auto}
+  .err{color:var(--danger);font-weight:700}
+  .ok{color:var(--accent);font-weight:700}
+  /* 關鍵：固定長寬比，杜絕拉伸變形 */
+  .canvasWrap{width:100%;aspect-ratio:900/520;background:transparent}
+  canvas{display:block;width:100%;height:100%;background:radial-gradient(1200px 520px at 50% 50%, #0f1a3a 0%, #0b1020 60%)}
+</style>
+</head>
+<body>
+  <header>
+    <h1>SCARA 兩節手臂 · 逆運動學教學（上視圖 / 即時互動，不變形）</h1>
+  </header>
+
+  <div class="wrap">
+    <!-- 左側控制面板 -->
+    <section class="panel">
+      <div class="hd">控制 / 參數</div>
+      <div class="bd">
+        <div class="row">
+          <div>
+            <label for="l1">連桿一 L₁ (mm)</label>
+            <input id="l1" type="number" value="150" step="1" min="1">
+          </div>
+          <div>
+            <label for="l2">連桿二 L₂ (mm)</label>
+            <input id="l2" type="number" value="120" step="1" min="1">
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="x">目標 X (mm)</label>
+            <input id="x" type="number" value="180" step="1">
+          </div>
+          <div>
+            <label for="y">目標 Y (mm)</label>
+            <input id="y" type="number" value="40" step="1">
+          </div>
+        </div>
+        <div class="row3">
+          <div>
+            <label for="step">鍵盤步距 (mm / ←→↑↓)</label>
+            <input id="step" type="number" value="2" step="1" min="1">
+          </div>
+          <div>
+            <label for="mode">姿態</label>
+            <select id="mode" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3a62;background:#0c1330;color:var(--fg)">
+              <option value="elbowDown">肘下（通常較穩定）</option>
+              <option value="elbowUp">肘上</option>
+            </select>
+          </div>
+          <div>
+            <label>&nbsp;</label>
+            <button id="centerBtn" class="btn" title="將目標移到可達範圍中點">置中目標</button>
+          </div>
+        </div>
+        <div style="margin-top:10px">
+          <button id="snapBtn" class="btn">將末端對齊目標（套用 IK）</button>
+          <button id="resetBtn" class="btn" style="margin-left:8px">重置（回預設）</button>
+        </div>
+        <p class="gridHelp" style="font-size:12px;color:#9aa7b6;margin-top:6px">操作：輸入 X/Y 或使用鍵盤方向鍵移動目標點。滑鼠拖曳畫布上的螢光點也可移動。</p>
+        <div class="legend" style="margin-top:8px">
+          <span class="chip"><span class="color" style="background:#7aa2f7"></span>連桿</span>
+          <span class="chip"><span class="color" style="background:#5ee0a3"></span>目標點 (x,y)</span>
+          <span class="chip"><span class="color" style="background:#ffd166"></span>關節/末端</span>
+          <span class="chip"><span class="color" style="background:#2dd4bf"></span>可達環（|L₁−L₂| ≤ r ≤ L₁+L₂）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右側畫布 -->
+    <section class="panel">
+      <div class="hd">上視圖（機座在畫布中心，+X 向右、+Y 向上）</div>
+      <div class="bd">
+        <div class="canvasWrap"><canvas id="view"></canvas></div>
+        <div id="status" style="margin-top:8px"></div>
+      </div>
+    </section>
+
+    <!-- 下方：公式說明 -->
+    <section class="panel" style="grid-column:1/-1">
+      <div class="hd">逆運動學公式（2R 平面機構）</div>
+      <div class="bd">
+        <div class="code">
+          <div><strong>前置：</strong>給定目標 <code>(x, y)</code> 與連桿長 <code>L₁, L₂</code>，半徑 <code>r = √(x² + y²)</code>。</div>
+          <div style="margin-top:8px"><strong>可達條件：</strong> <code>|L₁ − L₂| ≤ r ≤ L₁ + L₂</code></div>
+          <hr style="border:none;border-top:1px solid #1b2754;margin:10px 0">
+          <div>
+            1) <code>c₂ = (x² + y² − L₁² − L₂²) / (2 L₁ L₂)</code><br>
+            2) <code>s₂ = σ · √(1 − c₂²)</code>，其中 <code>σ = +1</code>（肘下）或 <code>σ = −1</code>（肘上）<br>
+            3) <code>θ₂ = atan2(s₂, c₂)</code><br>
+            4) <code>θ₁ = atan2(y, x) − atan2(L₂·s₂, L₁ + L₂·c₂)</code>
+          </div>
+          <div style="margin-top:8px"><em>說明：</em>第 4 式等價於經由向量幾何分解所得之經典 2R 逆解。以 <code>atan2</code> 避免象限歧義。</div>
+          <div style="margin-top:8px"><strong>驗證（正運動學）：</strong>
+            <code>x̂ = L₁ cos θ₁ + L₂ cos(θ₁ + θ₂)</code>，
+            <code>ŷ = L₁ sin θ₁ + L₂ sin(θ₁ + θ₂)</code>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+<script>
+(function(){
+  // 依據：2R 平面（SCARA 上視）幾何；採 atan2 經典逆解；可達域為 |L1-L2| ≤ r ≤ L1+L2。
+  const $ = (sel)=>document.querySelector(sel);
+  const l1El=$('#l1'), l2El=$('#l2'), xEl=$('#x'), yEl=$('#y');
+  const stepEl=$('#step'), modeEl=$('#mode');
+  const view=$('#view');
+  const ctx=view.getContext('2d');
+  const status=$('#status');
+  const resetBtn=$('#resetBtn'), snapBtn=$('#snapBtn'), centerBtn=$('#centerBtn');
+  const canvasBox={ cssW:900, cssH:520, dpr: window.devicePixelRatio||1 };
+
+  const state={ L1:150, L2:120, target:{x:180,y:40}, theta1:0, theta2:0, sigma:+1, dragging:false, gridStep:20 };
+
+  function clampNum(v,minV,maxV){ if(!Number.isFinite(v)) return minV; return Math.min(Math.max(v,minV),maxV); }
+  function readInputs(){
+    state.L1=clampNum(parseFloat(l1El.value),1,2000);
+    state.L2=clampNum(parseFloat(l2El.value),1,2000);
+    state.target.x=clampNum(parseFloat(xEl.value),-5000,5000);
+    state.target.y=clampNum(parseFloat(yEl.value),-5000,5000);
+    state.sigma=(modeEl.value==='elbowDown')?+1:-1;
+  }
+  function writeXY(){ xEl.value=state.target.x.toFixed(3); yEl.value=state.target.y.toFixed(3); }
+
+  function worldToScreen(p){ const cx=canvasBox.cssW/2, cy=canvasBox.cssH/2; return {x:cx+p.x, y:cy-p.y}; }
+  function screenToWorld(p){ const cx=canvasBox.cssW/2, cy=canvasBox.cssH/2; return {x:p.x-cx, y:-(p.y-cy)}; }
+
+  function ikSolve(x,y,L1,L2,sigma){
+    const r2=x*x+y*y, r=Math.sqrt(r2); const reachMin=Math.abs(L1-L2), reachMax=L1+L2;
+    const reachable=(r>=reachMin-1e-9)&&(r<=reachMax+1e-9);
+    let c2=(r2-L1*L1-L2*L2)/(2*L1*L2); c2=Math.max(-1,Math.min(1,c2));
+    const s2=sigma*Math.sqrt(Math.max(0,1-c2*c2));
+    const theta2=Math.atan2(s2,c2);
+    const theta1=Math.atan2(y,x)-Math.atan2(L2*s2,L1+L2*c2);
+    return {theta1,theta2,reachable,r,reachMin,reachMax};
+  }
+
+  function fk(L1,L2,t1,t2){
+    const x=L1*Math.cos(t1)+L2*Math.cos(t1+t2);
+    const y=L1*Math.sin(t1)+L2*Math.sin(t1+t2);
+    const joint={x:L1*Math.cos(t1), y:L1*Math.sin(t1)};
+    return {x,y,joint};
+  }
+
+  function drawGrid(){
+    const step=state.gridStep; ctx.save(); ctx.lineWidth=1; ctx.strokeStyle='#132044';
+    for(let x=(canvasBox.cssW/2)%step; x<canvasBox.cssW; x+=step){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,canvasBox.cssH); ctx.stroke(); }
+    for(let y=(canvasBox.cssH/2)%step; y<canvasBox.cssH; y+=step){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(canvasBox.cssW,y); ctx.stroke(); }
+    ctx.strokeStyle='#223a78';
+    ctx.beginPath(); ctx.moveTo(0,canvasBox.cssH/2); ctx.lineTo(canvasBox.cssW,canvasBox.cssH/2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(canvasBox.cssW/2,0); ctx.lineTo(canvasBox.cssW/2,canvasBox.cssH); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawReach(){
+    const {L1,L2}=state; const cx=canvasBox.cssW/2, cy=canvasBox.cssH/2;
+    ctx.save(); ctx.beginPath();
+    ctx.arc(cx,cy,L1+L2,0,Math.PI*2); ctx.arc(cx,cy,Math.abs(L1-L2),0,Math.PI*2,true);
+    ctx.fillStyle='rgba(45,212,191,0.07)'; ctx.fill('evenodd');
+    ctx.lineWidth=1; ctx.strokeStyle='rgba(45,212,191,0.35)'; ctx.stroke(); ctx.restore();
+  }
+
+  function drawArm(){
+    const {L1,L2,target,sigma}=state; const sol=ikSolve(target.x,target.y,L1,L2,sigma);
+    state.theta1=sol.theta1; state.theta2=sol.theta2;
+    const base=worldToScreen({x:0,y:0});
+    const j=fk(L1,L2,sol.theta1,sol.theta2);
+    const joint=worldToScreen(j.joint); const tip=worldToScreen({x:j.x,y:j.y});
+
+    ctx.save(); ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.lineWidth=10; ctx.strokeStyle='#7aa2f7'; ctx.beginPath(); ctx.moveTo(base.x,base.y); ctx.lineTo(joint.x,joint.y); ctx.stroke();
+    ctx.lineWidth=8; ctx.beginPath(); ctx.moveTo(joint.x,joint.y); ctx.lineTo(tip.x,tip.y); ctx.stroke();
+
+    ctx.fillStyle='#ffd166';
+    ctx.beginPath(); ctx.arc(base.x,base.y,6,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(joint.x,joint.y,5,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(tip.x,tip.y,5,0,Math.PI*2); ctx.fill();
+
+    const tgt=worldToScreen(target);
+    ctx.fillStyle='#5ee0a3'; ctx.beginPath(); ctx.arc(tgt.x,tgt.y,6,0,Math.PI*2); ctx.fill();
+
+    ctx.setLineDash([6,6]); ctx.strokeStyle='#38bdf8'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(tip.x,tip.y); ctx.lineTo(tgt.x,tgt.y); ctx.stroke();
+    ctx.restore();
+
+    const deg=(rad)=>rad*180/Math.PI; const err=Math.hypot(j.x-target.x,j.y-target.y);
+    status.innerHTML = `
+      <div>r = <b>${sol.r.toFixed(3)}</b> mm， 可達域：<code>[${sol.reachMin.toFixed(3)}, ${sol.reachMax.toFixed(3)}]</code> mm — ${sol.reachable?'<span class="ok">可達</span>':'<span class="err">不可達</span>'}</div>
+      <div>θ₁ = <b>${deg(sol.theta1).toFixed(3)}°</b>（${sol.theta1.toFixed(5)} rad）， θ₂ = <b>${deg(sol.theta2).toFixed(3)}°</b>（${sol.theta2.toFixed(5)} rad）</div>
+      <div>FK 驗證：x̂=<b>${j.x.toFixed(3)}</b>， ŷ=<b>${j.y.toFixed(3)}</b>， 末端→目標誤差 = <b>${err.toFixed(6)}</b> mm</div>`;
+  }
+
+  function render(){ ctx.clearRect(0,0,canvasBox.cssW,canvasBox.cssH); drawGrid(); drawReach(); drawArm(); }
+
+  // 互動
+  function updateFromInputs(){ readInputs(); render(); }
+  l1El.addEventListener('input',updateFromInputs);
+  l2El.addEventListener('input',updateFromInputs);
+  xEl.addEventListener('input',updateFromInputs);
+  yEl.addEventListener('input',updateFromInputs);
+  modeEl.addEventListener('change',updateFromInputs);
+
+  document.addEventListener('keydown',(e)=>{
+    const step=clampNum(parseFloat(stepEl.value),1,200); let used=false;
+    if(e.key==='ArrowLeft'){state.target.x-=step; used=true;}
+    if(e.key==='ArrowRight'){state.target.x+=step; used=true;}
+    if(e.key==='ArrowUp'){state.target.y+=step; used=true;}
+    if(e.key==='ArrowDown'){state.target.y-=step; used=true;}
+    if(used){ writeXY(); render(); e.preventDefault(); }
+  });
+
+  // 拖曳目標（以 CSS 像素座標轉換到世界）
+  view.addEventListener('mousedown',(e)=>{
+    const rect=view.getBoundingClientRect(); const p={x:e.clientX-rect.left,y:e.clientY-rect.top};
+    const w=screenToWorld(p); const d=Math.hypot(w.x-state.target.x,w.y-state.target.y);
+    if(d<20){ state.dragging=true; }
+  });
+  view.addEventListener('mousemove',(e)=>{
+    if(!state.dragging) return; const rect=view.getBoundingClientRect();
+    const p={x:e.clientX-rect.left,y:e.clientY-rect.top}; const w=screenToWorld(p);
+    state.target=w; writeXY(); render();
+  });
+  ['mouseup','mouseleave'].forEach(evt=>view.addEventListener(evt,()=>{state.dragging=false;}));
+
+  snapBtn.addEventListener('click',()=>{
+    const sol=ikSolve(state.target.x,state.target.y,state.L1,state.L2,state.sigma);
+    if(!sol.reachable){ status.innerHTML='<span class="err">目標在可達域之外：請調整 L₁/L₂ 或移動目標</span>'; }
+    render();
+  });
+
+  centerBtn.addEventListener('click',()=>{
+    const r=(state.L1+state.L2+Math.abs(state.L1-state.L2))/2*0.5; // 介於內外圈之間
+    state.target={x:r,y:0}; writeXY(); render();
+  });
+
+  resetBtn.addEventListener('click',()=>{
+    l1El.value=150; l2El.value=120; xEl.value=180; yEl.value=40; stepEl.value=2; modeEl.value='elbowDown';
+    readInputs(); render();
+  });
+
+  // 關鍵：DPR 對齊，視口改變不拉伸
+  function resizeCanvas(){
+    const rect=view.getBoundingClientRect();
+    canvasBox.cssW=Math.max(10,Math.floor(rect.width));
+    canvasBox.cssH=Math.max(10,Math.floor(rect.height));
+    const dpr=window.devicePixelRatio||1; canvasBox.dpr=dpr;
+    view.width=Math.round(canvasBox.cssW*dpr);
+    view.height=Math.round(canvasBox.cssH*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0); // 之後以 CSS 像素作畫
+    render();
+  }
+  window.addEventListener('resize',resizeCanvas);
+
+  // 初始
+  readInputs(); writeXY(); resizeCanvas();
+})();
+</script>
+</body>
+</html>
